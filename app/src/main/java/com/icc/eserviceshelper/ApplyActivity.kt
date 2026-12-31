@@ -1,6 +1,7 @@
 package com.icc.eserviceshelper
 
 import android.os.Bundle
+import android.util.Log
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Toast
@@ -10,7 +11,6 @@ import com.icc.eserviceshelper.databinding.ActivityApplyBinding
 import com.icc.eserviceshelper.models.Category
 import com.icc.eserviceshelper.models.ServiceItem
 import com.icc.eserviceshelper.repository.FirebaseRepository
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class ApplyActivity : AppCompatActivity() {
@@ -42,13 +42,18 @@ class ApplyActivity : AppCompatActivity() {
         binding.progressBar.visibility = View.VISIBLE
         lifecycleScope.launch {
             try {
-                val result = repository.getCategories().first()
-                allCategories = result.getOrNull() ?: emptyList()
-                
-                setupServiceSpinner()
-                handleIntents()
-                
+                val result = repository.getCategoriesOnce()
+                result.onSuccess { (categories, _) ->
+                    allCategories = categories.filter { it.isVisible && it.title.isNotBlank() }
+                    Log.d("ApplyActivity", "Successfully loaded ${allCategories.size} categories from Firebase")
+                    setupServiceSpinner()
+                    handleIntents()
+                }.onFailure { exception ->
+                    Log.e("ApplyActivity", "Failed to load categories from Firebase", exception)
+                    Toast.makeText(this@ApplyActivity, "Failed to load services: ${exception.message}", Toast.LENGTH_SHORT).show()
+                }
             } catch (e: Exception) {
+                Log.e("ApplyActivity", "Unexpected error loading services", e)
                 Toast.makeText(this@ApplyActivity, "Failed to load services", Toast.LENGTH_SHORT).show()
             } finally {
                 binding.progressBar.visibility = View.GONE
@@ -62,31 +67,35 @@ class ApplyActivity : AppCompatActivity() {
         binding.actvService.setAdapter(adapter)
 
         binding.actvService.setOnItemClickListener { _, _, position, _ ->
-            val category = allCategories[position]
-            onServiceSelected(category)
+            val selectedTitle = binding.actvService.text.toString()
+            val category = allCategories.find { it.title == selectedTitle } ?: allCategories.getOrNull(position)
+            if (category != null) {
+                onServiceSelected(category)
+            }
         }
     }
 
     private fun onServiceSelected(category: Category, preselectSubserviceTitle: String? = null) {
         selectedCategory = category
         selectedServiceItem = null
-        binding.actvSubservice.setText("")
+        binding.actvSubservice.setText("", false)
         
-        val subservices = category.items?.values?.toList() ?: emptyList()
+        val subservices = category.items?.values?.filter { it.isVisible && it.title.isNotBlank() } ?: emptyList()
         val subserviceTitles = subservices.map { it.title }
         val adapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, subserviceTitles)
         binding.actvSubservice.setAdapter(adapter)
 
         if (preselectSubserviceTitle != null) {
-            val index = subservices.indexOfFirst { it.title == preselectSubserviceTitle }
-            if (index != -1) {
-                selectedServiceItem = subservices[index]
-                binding.actvSubservice.setText(preselectSubserviceTitle, false)
+            val item = subservices.find { it.title == preselectSubserviceTitle }
+            if (item != null) {
+                selectedServiceItem = item
+                binding.actvSubservice.setText(item.title, false)
             }
         }
 
         binding.actvSubservice.setOnItemClickListener { _, _, position, _ ->
-            selectedServiceItem = subservices[position]
+            val selectedSubTitle = binding.actvSubservice.text.toString()
+            selectedServiceItem = subservices.find { it.title == selectedSubTitle } ?: subservices.getOrNull(position)
         }
     }
 
@@ -95,9 +104,9 @@ class ApplyActivity : AppCompatActivity() {
         val intentSubserviceTitle = intent.getStringExtra("SUBSERVICE_TITLE")
 
         if (intentServiceTitle != null) {
-            val category = allCategories.find { it.title == intentServiceTitle }
+            val category = allCategories.find { it.title.equals(intentServiceTitle, ignoreCase = true) }
             if (category != null) {
-                binding.actvService.setText(intentServiceTitle, false)
+                binding.actvService.setText(category.title, false)
                 onServiceSelected(category, intentSubserviceTitle)
             }
         }
@@ -163,6 +172,7 @@ class ApplyActivity : AppCompatActivity() {
                 Toast.makeText(this@ApplyActivity, R.string.msg_apply_success, Toast.LENGTH_LONG).show()
                 finish()
             } else {
+                Log.e("ApplyActivity", "Failed to submit order to Firebase", result.exceptionOrNull())
                 Toast.makeText(this@ApplyActivity, "Error: ${result.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
             }
         }

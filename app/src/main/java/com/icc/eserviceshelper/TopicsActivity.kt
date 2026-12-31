@@ -32,7 +32,7 @@ class TopicsActivity : AppCompatActivity() {
 
         setupApplyFab()
 
-        val topics = currentCategory?.items?.values?.toList() ?: emptyList()
+        val topics = currentCategory?.items?.values?.filter { it.isVisible && it.title.isNotBlank() }?.toList() ?: emptyList()
 
         adapter = TopicAdapter(topics) { topic ->
             val intent = Intent(this, PdfViewerActivity::class.java)

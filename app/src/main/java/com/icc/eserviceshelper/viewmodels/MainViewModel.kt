@@ -1,6 +1,7 @@
 package com.icc.eserviceshelper.viewmodels
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
@@ -23,40 +24,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadData()
     }
 
-    private fun loadData() {
+    fun loadData() {
         viewModelScope.launch {
-            // 1. Show cached data instantly if available
+            // 1. Show cached data instantly if available and non-empty
             val cachedData = cache.getCachedCategories()
-            if (cachedData != null) {
-                _allCategories.value = UiState.Success(cachedData)
-            } else {
-                _allCategories.value = UiState.Loading
+            val hasValidCache = !cachedData.isNullOrEmpty()
+
+            if (hasValidCache) {
+                val visibleCategories = cachedData
+                    .filter { it.isVisible }
+                    .map { cat ->
+                        val visibleItems = cat.items?.filterValues { it.isVisible }
+                        cat.copy(items = visibleItems)
+                    }
+                if (visibleCategories.isNotEmpty()) {
+                    _allCategories.value = UiState.Success(visibleCategories)
+                    Log.d("MainViewModel", "Loaded ${visibleCategories.size} categories from local cache")
+                }
             }
 
-            // 2. Silently check Firebase version in background
-            val remoteVersion = repository.getRemoteVersion()
-            val cachedVersion = cache.getCachedVersion()
-
-            // If remote is unavailable or data is same version, do nothing
-            if ((remoteVersion != -1L) && (remoteVersion != cachedVersion)) {
-                // 3. Version changed, fetch latest data
-                repository.getCategoriesOnce()
-                    .onSuccess { (categories, version) ->
-                        // Only refresh UI if data actually changed
-                        if (categories != cachedData) {
-                            cache.saveCategories(categories, version)
-                            _allCategories.value = UiState.Success(categories)
+            // 2. Always fetch fresh categories from Firebase in background
+            Log.d("MainViewModel", "Fetching fresh categories from Firebase...")
+            repository.getCategoriesOnce()
+                .onSuccess { (categories, version) ->
+                    val visibleCategories = categories
+                        .filter { it.isVisible }
+                        .map { cat ->
+                            val visibleItems = cat.items?.filterValues { it.isVisible }
+                            cat.copy(items = visibleItems)
                         }
+                    if (visibleCategories.isNotEmpty()) {
+                        cache.saveCategories(visibleCategories, version)
+                        _allCategories.value = UiState.Success(visibleCategories)
+                        Log.d("MainViewModel", "Updated local cache and UI with ${visibleCategories.size} fresh categories from Firebase")
+                    } else {
+                        _allCategories.value = UiState.Error("No services found")
                     }
-                    .onFailure {
-                        if (cachedData == null) {
-                            _allCategories.value = UiState.Error(it.message ?: "Connection failed")
-                        }
+                }
+                .onFailure { exception ->
+                    Log.e("MainViewModel", "Failed to fetch categories from Firebase", exception)
+                    if (_allCategories.value is UiState.Loading) {
+                        _allCategories.value = UiState.Error(exception.message ?: "Connection failed")
                     }
-            } else if (cachedData == null && remoteVersion == -1L) {
-                // Error state only if no cache and no internet
-                _allCategories.value = UiState.Error("No internet connection")
-            }
+                }
         }
     }
 
@@ -65,14 +75,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (state) {
             is UiState.Success -> {
                 val categories = state.data
+                    .filter { it.isVisible }
+                    .map { cat ->
+                        val visibleItems = cat.items?.filterValues { it.isVisible }
+                        cat.copy(items = visibleItems)
+                    }
                 val filtered = if (query.isBlank()) {
                     categories
                 } else {
                     categories.filter { category ->
                         category.title.contains(query, ignoreCase = true) ||
                                 category.items?.values?.any { item ->
-                                    item.title.contains(query, ignoreCase = true) ||
-                                            item.keywords?.any { it.contains(query, ignoreCase = true) } == true
+                                    item.isVisible && (
+                                        item.title.contains(query, ignoreCase = true) ||
+                                        item.keywords?.any { it.contains(query, ignoreCase = true) } == true
+                                    )
                                 } == true
                     }
                 }
