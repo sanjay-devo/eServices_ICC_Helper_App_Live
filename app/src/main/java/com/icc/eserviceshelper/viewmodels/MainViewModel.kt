@@ -21,16 +21,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _allCategories = MutableStateFlow<UiState<List<Category>>>(UiState.Loading)
 
     init {
-        loadData()
+        observeData()
     }
 
-    fun loadData() {
+    private fun observeData() {
         viewModelScope.launch {
-            // 1. Show cached data instantly if available and non-empty
+            // 1. Show cached data instantly if available for zero-delay startup UI
             val cachedData = cache.getCachedCategories()
-            val hasValidCache = !cachedData.isNullOrEmpty()
-
-            if (hasValidCache) {
+            if (!cachedData.isNullOrEmpty()) {
                 val visibleCategories = cachedData
                     .filter { it.isVisible }
                     .map { cat ->
@@ -43,10 +41,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            // 2. Always fetch fresh categories from Firebase in background
-            Log.d("MainViewModel", "Fetching fresh categories from Firebase...")
-            repository.getCategoriesOnce()
-                .onSuccess { (categories, version) ->
+            // 2. Realtime listener: Collect live stream from Firebase Realtime Database
+            repository.getCategories().collect { result ->
+                result.onSuccess { categories ->
                     val visibleCategories = categories
                         .filter { it.isVisible }
                         .map { cat ->
@@ -54,19 +51,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             cat.copy(items = visibleItems)
                         }
                     if (visibleCategories.isNotEmpty()) {
-                        cache.saveCategories(visibleCategories, version)
+                        cache.saveCategories(visibleCategories, System.currentTimeMillis())
                         _allCategories.value = UiState.Success(visibleCategories)
-                        Log.d("MainViewModel", "Updated local cache and UI with ${visibleCategories.size} fresh categories from Firebase")
+                        Log.d("MainViewModel", "Realtime update: Received ${visibleCategories.size} categories from Firebase")
                     } else {
-                        _allCategories.value = UiState.Error("No services found")
+                        _allCategories.value = UiState.Error("No services available")
                     }
-                }
-                .onFailure { exception ->
-                    Log.e("MainViewModel", "Failed to fetch categories from Firebase", exception)
+                }.onFailure { exception ->
+                    Log.e("MainViewModel", "Realtime listener error", exception)
                     if (_allCategories.value is UiState.Loading) {
                         _allCategories.value = UiState.Error(exception.message ?: "Connection failed")
                     }
                 }
+            }
         }
     }
 
