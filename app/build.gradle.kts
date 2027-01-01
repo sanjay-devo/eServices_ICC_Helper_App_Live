@@ -13,7 +13,7 @@ android {
         applicationId = "com.icc.eserviceshelper"
         minSdk = 24
         targetSdk = 36
-        versionCode = 8
+        versionCode = 11
         versionName = "1.1.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
